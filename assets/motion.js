@@ -57,7 +57,9 @@
   }
 
   if (!isReady()) {
-    var MIN_MS = 3300;
+    /* Phones get a short splash that doesn't wait for the 3D files: it ends once the mark has risen (1.2 s). */
+    var phone = matchMedia('(pointer:coarse)').matches;
+    var MIN_MS = phone ? 1300 : 3300;
     var hide = function () {
       var fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
       fonts.catch(function () {}).then(function () {
@@ -66,7 +68,7 @@
         setTimeout(function () { whenLineup(setReady); }, Math.max(0, painted + MIN_MS - performance.now()));
       });
     };
-    if (document.readyState === 'complete') hide(); else addEventListener('load', hide, { once: true });
+    if (phone || document.readyState === 'complete') hide(); else addEventListener('load', hide, { once: true });
     var splash = document.querySelector('.splash');
     if (splash) splash.addEventListener('click', setReady);
     addEventListener('keydown', function skip() { setReady(); removeEventListener('keydown', skip); });
