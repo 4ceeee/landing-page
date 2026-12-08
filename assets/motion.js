@@ -613,7 +613,10 @@
     var ctx = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2), W = 0, H = 0, stars = [];
     var gen = function (seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; };
     var rnd = gen(20240601), rnd2 = gen(77031); /* rnd2: twinkle only, so the star layout stays the same */
-    var WARP = 0.14; /* pincushion: a star at the corner sits 14% further out, so the edges stretch like a wide lens */
+    var WARP = 0.5; /* pincushion: a star at the corner sits 50% further out, so the edges stretch like a wide lens */
+    /* smooth random noise, 0..1: a new random value every step, eased between steps */
+    var hash = function (n) { var v = Math.sin(n * 12.9898) * 43758.5453; return v - Math.floor(v); };
+    var noise = function (x) { var i = Math.floor(x), f = x - i; f = f * f * (3 - 2 * f); var a = hash(i); return a + (hash(i + 1) - a) * f; };
     var build = function () {
       var r = cv.getBoundingClientRect();
       W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
@@ -625,13 +628,12 @@
         stars.push({
           x: rnd() * (W + 80) - 40, y: rnd() * (H + 80) - 40, z: z,
           r: 0.35 + z * 1.15 + (rnd() < 0.02 ? 0.8 : 0),
-          a: 0.22 + z * 0.6, f1: 0.4 + rnd() * 1.4, p1: rnd() * 6.283,
+          /* twinkle: tr is how many times a second the star picks a new brightness, to keeps each star on its
+             own stretch of noise, d is how deep it can dip (near, bright stars twinkle hardest) */
+          a: 0.22 + z * 0.6, tr: 2.5 + rnd() * 4, to: rnd() * 1000,
           gold: rnd() < 0.16,
-          /* two waves at unrelated speeds never repeat in step, so each star dims and brightens irregularly;
-             d is how deep it dims: some stars hold steady, a few flicker hard */
-          f2: 0, p2: rnd2() * 6.283, d: 0.12 + Math.pow(rnd2(), 1.6) * 0.68
+          d: Math.min(0.95, 0.35 + z * 0.5 + rnd2() * 0.3)
         });
-        stars[k].f2 = stars[k].f1 * (1.618 + rnd2() * 1.3);
       }
     };
     var px = 0, py = 0, tx = 0, ty = 0, t0 = performance.now();
@@ -651,7 +653,10 @@
         var dx = (x - cx) / R, dy = (y - cy) / R, f = 1 + WARP * (dx * dx + dy * dy);
         x = cx + dx * f * R; y = cy + dy * f * R;
         var sr = s.r * f;
-        var a = s.a * (reduce ? 1 : 1 - s.d * (0.5 + 0.5 * (0.62 * Math.sin(t * s.f1 + s.p1) + 0.38 * Math.sin(t * s.f2 + s.p2))));
+        /* fast flicker, squared so the star sits near full brightness and drops in brief dips, on top of a
+           slow drift so whole stretches of sky rise and fade */
+        var fl = noise(t * s.tr + s.to);
+        var a = reduce ? s.a : s.a * (1 - s.d * fl * fl) * (0.7 + 0.3 * noise(t * 0.4 + s.to * 1.7));
         ctx.globalAlpha = a;
         ctx.fillStyle = s.gold ? '#E6CC94' : '#F4F1EA';
         if (sr < 1) ctx.fillRect(x, y, sr * 1.6, sr * 1.6);
