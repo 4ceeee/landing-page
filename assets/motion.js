@@ -596,6 +596,102 @@
     setTimeout(update, 400); update();
   });
 
+  /* 5h. Hero depth. A starfield sits behind the first screen, and the hero moves in layers with the
+        pointer: the stars barely shift, the words a little more, the lineup most, and the text block
+        tilts toward the cursor as one plane. Everything eases toward the pointer slowly, so it floats
+        rather than follows. Stars twinkle and drift; on scroll the far stars lag behind, so they read as
+        distant. Touch: stars only. Reduced motion: still stars, no movement. Draws only while visible. */
+  (function () {
+    var hero = document.querySelector('.hero'), top = hero && hero.querySelector('.hero-top');
+    if (!hero || !top) return;
+    var fine = matchMedia('(hover:hover) and (pointer:fine)').matches;
+
+    /* starfield */
+    var cv = document.createElement('canvas');
+    cv.className = 'starfield'; cv.setAttribute('aria-hidden', 'true');
+    hero.insertBefore(cv, hero.firstChild);
+    var ctx = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2), W = 0, H = 0, stars = [];
+    var rnd = (function (seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; })(20240601);
+    var build = function () {
+      var r = cv.getBoundingClientRect();
+      W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
+      cv.width = W * dpr; cv.height = H * dpr;
+      var n = Math.min(460, Math.round(W * H / 3200));
+      stars = [];
+      for (var k = 0; k < n; k++) {
+        var z = Math.pow(rnd(), 1.8); /* most stars far, a few near */
+        stars.push({
+          x: rnd() * (W + 80) - 40, y: rnd() * (H + 80) - 40, z: z,
+          r: 0.35 + z * 1.15 + (rnd() < 0.02 ? 0.8 : 0),
+          a: 0.22 + z * 0.6, tw: 0.4 + rnd() * 1.4, ph: rnd() * 6.283,
+          gold: rnd() < 0.16
+        });
+      }
+    };
+    var px = 0, py = 0, tx = 0, ty = 0, t0 = performance.now();
+    var draw = function (now) {
+      var t = (now - t0) / 1000, sy = Math.max(0, Math.min(H, scrollY));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      for (var k = 0; k < stars.length; k++) {
+        var s = stars[k];
+        var x = s.x - px * (6 + s.z * 26) - (reduce ? 0 : t * (1.5 + s.z * 5));
+        var y = s.y - py * (4 + s.z * 16) + sy * (1 - s.z) * 0.45;
+        x = ((x + 40) % (W + 80) + (W + 80)) % (W + 80) - 40;
+        y = ((y + 40) % (H + 80) + (H + 80)) % (H + 80) - 40;
+        var a = s.a * (reduce ? 1 : 0.72 + 0.28 * Math.sin(t * s.tw + s.ph));
+        ctx.globalAlpha = a;
+        ctx.fillStyle = s.gold ? '#E6CC94' : '#F4F1EA';
+        if (s.r < 1) ctx.fillRect(x, y, s.r * 1.6, s.r * 1.6);
+        else {
+          ctx.beginPath(); ctx.arc(x, y, s.r, 0, 6.283); ctx.fill();
+          if (s.r > 1.6) { ctx.globalAlpha = a * 0.18; ctx.beginPath(); ctx.arc(x, y, s.r * 3.2, 0, 6.283); ctx.fill(); }
+        }
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    /* layers: how far each part moves (px at the edge of the screen) */
+    var layers = [
+      [top.querySelector('.for-line'), 8, 6],
+      [top.querySelector('.tagline'), 16, 10],
+      [top.querySelector('.hero-sub'), 11, 7],
+      [top.querySelector('.chooser'), 6, 4],
+      [hero.querySelector('.lineup'), 26, 12]
+    ].filter(function (l) { return l[0]; });
+    var place = function () {
+      top.style.transform = 'perspective(1400px) rotateX(' + (py * -2.4).toFixed(3) + 'deg) rotateY(' + (px * 3.2).toFixed(3) + 'deg)';
+      layers.forEach(function (l) { l[0].style.translate = (px * -l[1]).toFixed(2) + 'px ' + (py * -l[2]).toFixed(2) + 'px'; });
+    };
+
+    if (fine && !reduce) {
+      addEventListener('pointermove', function (e) {
+        tx = Math.max(-1, Math.min(1, e.clientX / innerWidth * 2 - 1));
+        ty = Math.max(-1, Math.min(1, e.clientY / innerHeight * 2 - 1));
+        wake();
+      }, { passive: true });
+      document.documentElement.addEventListener('pointerleave', function () { tx = 0; ty = 0; wake(); });
+    }
+
+    var raf = 0, visible = true, last = 0;
+    var frame = function (now) {
+      raf = 0;
+      var dt = Math.min(0.05, (now - (last || now)) / 1000) || 1 / 60; last = now;
+      var k = 1 - Math.pow(1 - 0.045, dt * 60); /* slow ease toward the pointer */
+      px += (tx - px) * k; py += (ty - py) * k;
+      if (fine && !reduce) place();
+      draw(now);
+      if (visible && !document.hidden && !reduce) raf = requestAnimationFrame(frame); else last = 0;
+    };
+    function wake() { if (!raf && visible && !reduce) raf = requestAnimationFrame(frame); }
+    build(); draw(performance.now());
+    new ResizeObserver(function () { build(); draw(performance.now()); }).observe(cv);
+    new IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) wake(); }).observe(hero);
+    addEventListener('scroll', function () { if (reduce) draw(performance.now()); }, { passive: true });
+    document.addEventListener('visibilitychange', wake);
+    wake();
+  })();
+
   /* 6. Audience toggle: a thumb that slides between "I sell by DM" and "I have a store". */
   document.querySelectorAll('.path-toggle').forEach(function (t) {
     var thumb = document.createElement('span'); thumb.className = 'thumb'; thumb.setAttribute('aria-hidden', 'true');
