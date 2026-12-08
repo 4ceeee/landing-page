@@ -51,6 +51,55 @@ export async function mountLineup(container, options = {}) {
   const camera = new THREE.PerspectiveCamera(20, 1, 0.01, 100);
   const loader = new GLTFLoader();
 
+  // Lit like a station hanging in space: one sun from the upper left, cool grey where it lands, a soft edge
+  // between day and night, and a night side that fades into the page's own black (#0D0E11) so the dark half
+  // melts into the starfield. The outlines follow the same light: full grey on the sunlit side, sinking into
+  // the black on the far side. The sun is fixed in the scene, so the shadow moves as the products turn.
+  const SUN = new THREE.Vector3(-0.55, 0.45, 0.7).normalize();
+  const SPACE = new THREE.Vector3(13 / 255, 14 / 255, 17 / 255); // --paper, as displayed (no colour conversion)
+  const fill = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    uniforms: { uSun: { value: SUN }, uSpace: { value: SPACE } },
+    vertexShader: /* glsl */ `
+      varying vec3 vView; varying vec3 vCol;
+      void main() {
+        vCol = color; // the models' own depth gradient: lighter at the front, darker toward the back
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vView = mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSun, uSpace;
+      varying vec3 vView; varying vec3 vCol;
+      void main() {
+        vec3 n = normalize(cross(dFdx(vView), dFdy(vView))); // flat face normal, always toward the camera
+        float d = dot(n, normalize((viewMatrix * vec4(uSun, 0.0)).xyz));
+        float day = smoothstep(-0.2, 0.6, d); // light wraps a little past the edge, then fades out
+        vec3 lit = vec3(0.66, 0.68, 0.72) * pow(vCol, vec3(0.4545)); // cool grey, times the models' gradient
+        vec3 col = mix(uSpace, lit, day);
+        col += vec3(0.010, 0.014, 0.022) * max(-d, 0.0); // faint cool bounce so the night side's shape just reads
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  // One outline material per model: it needs that model's centre to tell its sunlit side from its far side.
+  const edges = (centre) => new THREE.ShaderMaterial({
+    uniforms: { uSun: { value: SUN }, uSpace: { value: SPACE }, uCentre: { value: centre } },
+    vertexShader: /* glsl */ `
+      uniform vec3 uCentre; varying vec3 vDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vDir = wp.xyz - (modelMatrix * vec4(uCentre, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSun, uSpace; varying vec3 vDir;
+      void main() {
+        float k = smoothstep(-0.45, 0.5, dot(normalize(vDir), uSun));
+        gl_FragColor = vec4(mix(uSpace + 0.05, vec3(0.80), k), 1.0);
+      }`,
+  });
+
   // One product (or a stack) with its base on y = 0, centred on x and z.
   const build = async (entry) => {
     const group = new THREE.Group();
@@ -58,6 +107,12 @@ export async function mountLineup(container, options = {}) {
     for (const name of [].concat(entry)) {
       if (!MODELS[name]) throw new Error(`No model named "${name}"`);
       const m = (await loader.parseAsync(toBuffer(MODELS[name]), "")).scene;
+      m.traverse((n) => {
+        if (!n.material) return;
+        n.material.dispose();
+        n.geometry.computeBoundingBox();
+        n.material = n.isLineSegments ? edges(n.geometry.boundingBox.getCenter(new THREE.Vector3())) : fill;
+      });
       const b = new THREE.Box3().setFromObject(m), c = b.getCenter(new THREE.Vector3());
       m.position.set(-c.x, y - b.min.y, -c.z);
       y += b.max.y - b.min.y;
