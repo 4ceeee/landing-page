@@ -611,7 +611,9 @@
     cv.className = 'starfield'; cv.setAttribute('aria-hidden', 'true');
     hero.insertBefore(cv, hero.firstChild);
     var ctx = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2), W = 0, H = 0, stars = [];
-    var rnd = (function (seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; })(20240601);
+    var gen = function (seed) { return function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; };
+    var rnd = gen(20240601), rnd2 = gen(77031); /* rnd2: twinkle only, so the star layout stays the same */
+    var WARP = 0.14; /* pincushion: a star at the corner sits 14% further out, so the edges stretch like a wide lens */
     var build = function () {
       var r = cv.getBoundingClientRect();
       W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
@@ -623,9 +625,13 @@
         stars.push({
           x: rnd() * (W + 80) - 40, y: rnd() * (H + 80) - 40, z: z,
           r: 0.35 + z * 1.15 + (rnd() < 0.02 ? 0.8 : 0),
-          a: 0.22 + z * 0.6, tw: 0.4 + rnd() * 1.4, ph: rnd() * 6.283,
-          gold: rnd() < 0.16
+          a: 0.22 + z * 0.6, f1: 0.4 + rnd() * 1.4, p1: rnd() * 6.283,
+          gold: rnd() < 0.16,
+          /* two waves at unrelated speeds never repeat in step, so each star dims and brightens irregularly;
+             d is how deep it dims: some stars hold steady, a few flicker hard */
+          f2: 0, p2: rnd2() * 6.283, d: 0.12 + Math.pow(rnd2(), 1.6) * 0.68
         });
+        stars[k].f2 = stars[k].f1 * (1.618 + rnd2() * 1.3);
       }
     };
     var px = 0, py = 0, tx = 0, ty = 0, t0 = performance.now();
@@ -633,19 +639,25 @@
       var t = (now - t0) / 1000, sy = Math.max(0, Math.min(H, scrollY));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
+      var cx = W / 2, cy = H / 2, R = Math.hypot(cx, cy);
       for (var k = 0; k < stars.length; k++) {
         var s = stars[k];
         var x = s.x - px * (6 + s.z * 26) - (reduce ? 0 : t * (1.5 + s.z * 5));
         var y = s.y - py * (4 + s.z * 16) + sy * (1 - s.z) * 0.45;
         x = ((x + 40) % (W + 80) + (W + 80)) % (W + 80) - 40;
         y = ((y + 40) % (H + 80) + (H + 80)) % (H + 80) - 40;
-        var a = s.a * (reduce ? 1 : 0.72 + 0.28 * Math.sin(t * s.tw + s.ph));
+        /* pincushion: push each star out from the centre by the square of its distance; stars near the
+           edges also grow a touch and move faster, which reads as a curved sky */
+        var dx = (x - cx) / R, dy = (y - cy) / R, f = 1 + WARP * (dx * dx + dy * dy);
+        x = cx + dx * f * R; y = cy + dy * f * R;
+        var sr = s.r * f;
+        var a = s.a * (reduce ? 1 : 1 - s.d * (0.5 + 0.5 * (0.62 * Math.sin(t * s.f1 + s.p1) + 0.38 * Math.sin(t * s.f2 + s.p2))));
         ctx.globalAlpha = a;
         ctx.fillStyle = s.gold ? '#E6CC94' : '#F4F1EA';
-        if (s.r < 1) ctx.fillRect(x, y, s.r * 1.6, s.r * 1.6);
+        if (sr < 1) ctx.fillRect(x, y, sr * 1.6, sr * 1.6);
         else {
-          ctx.beginPath(); ctx.arc(x, y, s.r, 0, 6.283); ctx.fill();
-          if (s.r > 1.6) { ctx.globalAlpha = a * 0.18; ctx.beginPath(); ctx.arc(x, y, s.r * 3.2, 0, 6.283); ctx.fill(); }
+          ctx.beginPath(); ctx.arc(x, y, sr, 0, 6.283); ctx.fill();
+          if (sr > 1.6) { ctx.globalAlpha = a * 0.18; ctx.beginPath(); ctx.arc(x, y, sr * 3.2, 0, 6.283); ctx.fill(); }
         }
       }
       ctx.globalAlpha = 1;

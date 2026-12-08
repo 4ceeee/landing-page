@@ -36,7 +36,9 @@ export async function mountLineup(container, options = {}) {
   const finePointer = matchMedia("(pointer: fine)").matches;
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  // WebGL lines are always 1 device pixel wide. Drawing at 2x everywhere makes them half a CSS pixel on
+  // standard screens too, the same thin line Retina screens already get.
+  renderer.setPixelRatio(2);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping; // the models are unlit, keep their exact greys
   const canvas = renderer.domElement;
